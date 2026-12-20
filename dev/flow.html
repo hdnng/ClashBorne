@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Clashborne match flow bench</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #1A1333; }
+  canvas { position: absolute; left: 0; top: 0; }
+  #ui { pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="world"></canvas>
+<canvas id="ui"></canvas>
+<!--
+  The screens between the menu and the match, without having to play one. Start on any of them:
+    dev/flow.html?view=modeSelect | charSelect | stageSelect | results | howToPlay | training | panel (the overlay in a real training match)
+        &mode=1v1 | ffa | 2v2     &n=4 (fighters in stage select and results)   &humans=2   &stage=foundry   &page=0..7 (How to Play)
+        &seed=5 &stocks=3 &time=360 (seconds)     the match behind the results. Bots really play it, in a blink
+        &pads=2         gamepads without hardware, see __clash.pad
+        &real           "Fight" starts the real match instead of a page that shows the config
+        &quality=high   &fonts=Arial Black
+    dev/flow.html?tour  walks through everything by keyboard. Result: window.tour = { steps, failed }, window.done = true
+  Add &manual and drive it with window.__clash:
+    step(n)   tap('KeyD Space', ticks)   pad(0, 'B0 B15', ticks)   await settle()      keys and buttons are pressed one after the other
+-->
+<script type="module">
+import { App } from '../src/ui/app.js';
+import { settings } from '../src/ui/settings.js';
+import { overrideFonts } from '../src/ui/theme.js';
+import { input } from '../src/input/index.js';
+import { audio } from '../src/audio/index.js';
+import { connect } from '../src/ui/links.js';
+import { Screen, C, F, heading, slab, text } from '../src/ui/kit.js';
+import { CHARACTER_IDS } from '../src/data/characters.js';
+import { runHeadless } from '../src/core/headless.js';
+import { createBot } from '../src/ai/index.js';
+import { MenuScreen } from '../src/ui/screens/menu.js';
+import { ModeSelectScreen } from '../src/ui/screens/modeSelect.js';
+import { CharSelectScreen, TrainingSelectScreen } from '../src/ui/screens/charSelect.js';
+import { StageSelectScreen } from '../src/ui/screens/stageSelect.js';
+import { ResultsScreen } from '../src/ui/screens/results.js';
+import { HowToPlayScreen } from '../src/ui/screens/howToPlay.js';
+import { PauseScreen } from '../src/ui/screens/pause.js';
+import { DialogScreen } from '../src/ui/screens/dialog.js';
+import { MatchScreen } from '../src/game/matchScreen.js';
+
+const q = new URLSearchParams(location.search), num = (k, d) => Number(q.get(k) ?? d);
+const mode = q.get('mode') ?? '1v1', view = q.get('view') ?? 'modeSelect', IDS = ['sorrel', 'veyra', 'tavi', 'maelis', 'oriane', 'brannoc'];
+
+/** A lineup for screens that need one. */
+function lineup(n, mode) {
+  const humans = num('humans', 1);
+  return Array.from({ length: n }, (_, i) => ({
+    charId: IDS[i], color: 0, team: mode === '2v2' ? i % 2 : i, level: 2,
+    ...(i < humans ? { control: 'human', device: i ? 'kb2' : 'kb1' } : { control: mode === 'training' ? 'dummy' : 'bot' }),
+  }));
+}
+
+/** Let bots play a match to its end and hand over what the match screen would. */
+function playOut(config) {
+  const bot = (_, i) => createBot({ level: 1 + (i + config.seed) % 3, slot: i, seed: config.seed + i });
+  const { match } = runHeadless({ config: { ...config, slots: config.slots.map(s => ({ ...s, control: 'bot' })) }, controllers: config.slots.map(bot) });
+  return { config, result: { ...match.result, ticks: match.clock }, fighters: match.fighters };
+}
+
+/** Stands in for the match: shows the config it was given and goes on to the results with the next key. */
+class ConfigScreen extends Screen {
+  constructor(app) { super(app); this.sky = 'results'; this.hints = [['ok', 'Play it out']]; }
+  enter({ config }) { this.config = config; this.app.invalidate(); }
+  action(a) { if (a.type === 'ok') this.app.go(this.config.mode === 'training' ? 'menu' : 'results', this.config.mode === 'training' ? {} : playOut(this.config)); return true; }
+  pointer(kind) { if (kind === 'up') this.action({ type: 'ok' }); }
+  drawUi(g) {
+    heading(g, 'Config', 84, 78, { t: this.t, size: 44 });
+    slab(g, 60, 110, 1160, 530, { fill: C.ink, alpha: 0.9 });
+    const { slots, ...rest } = this.config;
+    [...Object.entries(rest).map(([k, v]) => `${k}: ${JSON.stringify(v)}`), '', ...slots.map(s => JSON.stringify(s))].forEach((l, i) => text(g, l, 190 - i * 4, 150 + i * 30, { size: 18, font: F.body, max: 980 }));
+    this.drawHints(g);
+  }
+}
+
+if (q.has('fonts')) overrideFonts(q.get('fonts'));
+if (q.has('quality')) settings.set('quality', q.get('quality'));
+const pads = Array.from({ length: num('pads', 0) }, (_, i) => ({
+  id: i % 2 ? 'DualSense Wireless Controller' : 'Xbox 360 Controller', connected: true, mapping: 'standard', axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })),
+}));
+if (pads.length) input.getPads = () => pads;
+
+input.attach(window);
+const app = new App({ world: document.getElementById('world'), ui: document.getElementById('ui'), input, settings, audio });
+app.register({
+  menu: MenuScreen, modeSelect: ModeSelectScreen, charSelect: CharSelectScreen, training: TrainingSelectScreen, stageSelect: StageSelectScreen, results: ResultsScreen,
+  howToPlay: HowToPlayScreen, pause: PauseScreen, dialog: DialogScreen, match: q.has('real') || view === 'panel' ? MatchScreen : ConfigScreen,
+});
+
+const key = (type, code) => dispatchEvent(new KeyboardEvent(type, { code, key: code, bubbles: true }));
+const clash = window.__clash = {
+  app, pads,
+  step(n = 1) {
+    app.loop.setManual(true); app.loop.step(n);
+    if (n > 9) for (let i = 0; i < 3; i++) app.loop.step(0); // figures in the background are painted in turns: bring all of them up to date
+  },
+  play() { app.loop.setManual(false); },
+  tap(codes, n = 4) { for (const code of codes.split(' ')) { key('keydown', code); this.step(1); key('keyup', code); this.step(Math.max(1, n - 1)); } },
+  pad(i, codes, n = 4) { for (const c of codes.split(' ')) { const b = pads[i].buttons[+c.slice(1)]; b.pressed = true; this.step(1); b.pressed = false; this.step(Math.max(1, n - 1)); } },
+  /** Until the curtain is open and nothing loads. */
+  async settle(rest = 24) { do { this.step(1); await new Promise(r => setTimeout(r)); } while (app.loading || app.wipe.active || !app.top); this.step(rest); },
+};
+
+// ---- tour -----------------------------------------------------------------------------------------------------------------------------
+
+async function tour() {
+  const steps = [], failed = [], top = () => app.top, is = name => top()?.name === name;
+  const errors = [], complain = console.error;
+  console.error = (...a) => { errors.push(a.join(' ')); complain(...a); };
+  addEventListener('error', e => errors.push(e.message));
+  /** Press keys, wait for the curtain, check. */
+  const go = async (what, keys, check, rest) => {
+    if (keys) clash.tap(keys, 5);
+    await clash.settle(rest);
+    const ok = check() === true;
+    steps.push(`${ok ? 'ok  ' : 'FAIL'} ${what}`);
+    if (!ok) failed.push(`${what} (now on ${top()?.name})`);
+  };
+  settings.memory.clear();
+  app.go('menu', {}, { wipe: false });
+  await go('the menu opens the mode select', 'Enter', () => is('modeSelect'));
+  await go('right chooses free-for-all', 'ArrowRight', () => top().rules.mode === 'ffa');
+  await go('down and right: four stocks', 'ArrowDown ArrowRight', () => top().rules.stocks === 4);
+  await go('three rows below: no gadgets', 'ArrowDown ArrowDown ArrowDown ArrowLeft', () => top().rules.gadgets === false);
+  await go('up again keeps the mode', 'ArrowUp ArrowUp ArrowUp ArrowUp', () => top().rules.mode === 'ffa' && top().current === top().posters);
+  await go('confirm goes to the fighters', 'Enter', () => is('charSelect') && top().line.slots[0].device === 'kb2');
+  await go('space joins as player 2', 'Space', () => top().line.slots[1].device === 'kb1');
+  await go('both steer their own cursor', 'ArrowRight KeyA KeyA', () => top().line.slots[0].pick === 'maelis' && top().line.slots[1].pick === 'maelis');
+  await go('the same fighter gets other colours', '', () => top().line.slots[0].color !== top().line.slots[1].color);
+  await go('details open and close, for everyone alone', 'Delete Delete KeyX', () => !top().cards[0].details && top().cards[1].details);
+  await go('player 2 is ready', 'KeyX Space', () => top().line.slots[1].locked && !top().readyAt);
+  await go('player 1 is ready and takes care of the computer', 'Enter PageDown ArrowDown', () => top().line.slots[0].locked && top().line.slots[2].level === 2 && top().line.slots[2].color === 1);
+  await go('the last place stays empty', 'Enter PageUp PageUp Enter', () => top().line.slots[3].kind === 'none' && top().readyAt > 0);
+  await go('everybody is ready: on to the stages', 'Enter', () => is('stageSelect') && top().config.slots.length === 3);
+  await go('back, and forth again', 'Backspace', () => is('charSelect') && top().readyAt > 0);
+  await go('still ready', 'Enter', () => is('stageSelect'));
+  await go('third stage', 'ArrowRight ArrowRight', () => top().id === 'foundry');
+  await go('fight, with a complete config', 'Enter', () => {
+    const c = top().config;
+    return is('match') && c.mode === 'ffa' && c.stageId === 'foundry' && c.stocks === 4 && c.gadgets === false && Number.isInteger(c.seed) && c.slots.length === 3
+      && c.slots[0].device === 'kb2' && c.slots[1].device === 'kb1' && c.slots[2].control === 'bot' && c.slots.every((s, i) => s.team === i && CHARACTER_IDS.includes(s.charId));
+  });
+  await go('the results count', 'Enter', () => is('results') && top().counting, 14);
+  await go('the first press only finishes the counting', 'Enter', () => is('results') && !top().counting, 2);
+  const seed = top().config.seed;
+  await go('rematch: the same people, a new seed', 'Enter', () => is('match') && top().config.seed !== seed && top().config.slots.length === 3);
+  await go('results again', 'Enter', () => is('results'), 120);
+  await go('new fighters: everybody keeps the place', 'ArrowDown Enter', () => is('charSelect') && top().line.slots[0].device === 'kb2' && top().line.slots[1].device === 'kb1' && top().line.slots[3].kind === 'none');
+  await go('player 2 leaves, the computer takes over', 'Escape', () => is('charSelect') && top().line.slots[1].kind === 'bot');
+  await go('player 1 goes back to the modes', 'Backspace', () => is('modeSelect') && top().rules.stocks === 4);
+  await go('and to the menu', 'Escape', () => is('menu'));
+  await go('training asks for a fighter', 'ArrowDown Enter', () => is('training'));
+  await go('and a partner', 'Enter ArrowRight Enter', () => top().readyAt > 0 && top().line.slots[1].kind === 'dummy');
+  await go('and a place', 'Enter', () => is('stageSelect'));
+  await go('the training config is complete', 'Enter', () => { const c = top().config; return c.mode === 'training' && c.stocks === 0 && c.timeLimit === 0 && c.countdown === false && c.slots[1].control === 'dummy' && !!c.slots[0].weapon; });
+  app.go('menu');
+  await go('how to play', '', () => is('menu'));
+  await go('opens on the first page', 'ArrowDown ArrowDown Enter', () => is('howToPlay') && top().page === 0);
+  for (let i = 1; i < 8; i++) await go(`page ${i + 1} plays`, 'ArrowRight', () => top().page === i && top().studio.lesson === top().studio.director.lesson && top().studio.match.tick > 60, 100);
+  await go('and back', 'Escape', () => is('menu'));
+  await go('no error on the way', '', () => errors.length === 0);
+  window.tour = { steps, failed, errors };
+  console.log(`${steps.length} steps, ${failed.length} failed\n${failed.join('\n')}`);
+}
+
+// ---- start ----------------------------------------------------------------------------------------------------------------------------------
+
+await connect();
+app.start();
+const match = { seed: num('seed', 5), stageId: q.get('stage') ?? 'sunspire', mode, stocks: num('stocks', 3), timeLimit: num('time', 360) * 60, weapons: true, gadgets: true, friendlyFire: false };
+const n = num('n', mode === '1v1' ? 2 : 4);
+if (q.has('tour')) await tour();
+else if (view === 'results') app.go('results', playOut({ ...match, slots: lineup(n, mode) }), { wipe: false });
+else if (view === 'panel') app.go('match', { config: { ...match, mode: 'training', stocks: 0, timeLimit: 0, countdown: false, weapons: false, gadgets: false, slots: lineup(2, 'training').map((s, i) => (i ? s : { ...s, weapon: 'blade' })) } }, { wipe: false });
+else if (view === 'howToPlay') app.go(view, { page: num('page', 0) }, { wipe: false });
+else app.go(view, { config: { mode, ...(view === 'stageSelect' ? { ...match, slots: lineup(n, mode) } : {}) } }, { wipe: false });
+while (!app.top || app.loading) await new Promise(r => setTimeout(r, 20));
+if (q.has('manual')) app.loop.setManual(true);
+window.ready = true;
+window.done = q.has('tour');
+</script>
+</body>
+</html>
