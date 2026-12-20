@@ -1,0 +1,193 @@
+<!doctype html>
+<!-- The sound board: every sound, track and ambience of the game one click away, for the only judge that counts in the end.
+     dev/audio.html?bare is an empty page on which tools/audio-check.mjs runs its measurements. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clashborne sound board</title>
+<style>
+  :root { --ink: #1A1333; --deep: #120D26; --slab: #2A2050; --line: #43367A; --paper: #FFF4DC; --dim: #B9AEDC; --gold: #FFB938; --coral: #FF5A4E; --teal: #1FC8B4; --violet: #9B7BFF; --sky: #58B7FF; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; background: var(--ink); color: var(--paper); font: 14px/1.4 "Segoe UI", system-ui, sans-serif; }
+  body.bare > * { display: none; }
+  h1, h2, .num { font-family: "Bahnschrift", "Avenir Next Condensed", "Arial Narrow", Impact, sans-serif; font-style: italic; font-weight: 800; letter-spacing: .02em; margin: 0; }
+  header { display: flex; align-items: center; gap: 28px; padding: 14px 28px; background: var(--deep); border-bottom: 3px solid var(--gold); position: sticky; top: 0; z-index: 2; }
+  h1 { font-size: 30px; text-transform: uppercase; white-space: nowrap; }
+  h1 span { color: var(--gold); }
+  h2 { font-size: 19px; text-transform: uppercase; display: inline-block; padding: 2px 22px 2px 14px; margin-bottom: 10px; background: var(--c, var(--gold)); color: var(--ink); clip-path: polygon(0 0, 100% 0, calc(100% - 8px) 100%, 0 100%); }
+  .stat { color: var(--dim); font-size: 12px; } .stat b { display: block; color: var(--paper); font-size: 18px; }
+  #meter { width: 200px; height: 14px; background: var(--slab); transform: skewX(-12deg); overflow: hidden; } #meter i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--teal) 60%, var(--gold) 82%, var(--coral)); }
+  main { display: grid; grid-template-columns: 380px 1fr; gap: 26px; padding: 22px 28px 60px; align-items: start; }
+  section { margin-bottom: 26px; }
+  button { font: inherit; color: var(--paper); background: var(--slab); border: 2px solid var(--line); cursor: pointer; text-align: left; padding: 7px 12px; transition: transform .06s, background .1s; }
+  button:hover { background: #382B69; border-color: var(--c, var(--gold)); }
+  button:focus-visible { outline: 3px solid var(--paper); outline-offset: 1px; }
+  button:active { transform: translateY(2px); }
+  button.on { background: var(--c, var(--gold)); border-color: var(--c, var(--gold)); color: var(--ink); }
+  .track { display: grid; grid-template-columns: 1fr auto; width: 100%; margin-bottom: 5px; } .track b { font-size: 15px; } .track small { opacity: .75; grid-column: 1 / -1; }
+  .form { display: flex; gap: 2px; margin: 8px 0 14px; height: 30px; } .form i { min-width: 0; font-style: normal; font-size: 10px; background: var(--slab); color: var(--dim); overflow: hidden; white-space: nowrap; padding: 2px 4px; position: relative; } .form i.now { background: var(--gold); color: var(--ink); }
+  .form i.now::after { content: ""; position: absolute; left: 0; bottom: 0; height: 4px; width: var(--at, 0%); background: var(--coral); }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; }
+  label { display: grid; grid-template-columns: 78px 1fr 40px; align-items: center; gap: 10px; margin: 5px 0; } input[type=range] { accent-color: var(--gold); width: 100%; } output { text-align: right; color: var(--dim); }
+  .sounds { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 6px; }
+  .sound { padding: 5px 8px 4px; min-width: 0; } .sound span { display: block; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .sound canvas { display: block; width: 100%; height: 26px; margin-top: 2px; }
+  .sound.hit { background: var(--c); color: var(--ink); } .sound.hit canvas { filter: brightness(.25); }
+  table { border-collapse: separate; border-spacing: 6px; margin: -6px; width: 100%; } th { text-align: left; color: var(--dim); font-weight: 600; font-size: 12px; padding-right: 8px; white-space: nowrap; } td .sound { width: 100%; }
+  p { color: var(--dim); max-width: 70ch; margin: 0 0 12px; }
+  @media (max-width: 980px) { main { grid-template-columns: 1fr; } header { flex-wrap: wrap; gap: 12px 24px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Clash<span>borne</span> sound board</h1>
+  <div class="stat">Context<b class="num" id="state">locked</b></div>
+  <div class="stat">Voices<b class="num" id="voices">0 / 28</b></div>
+  <div class="stat">Buffers<b class="num" id="bytes">0 MB</b></div>
+  <div class="stat">Level<div id="meter"><i></i></div></div>
+</header>
+<main>
+  <div>
+    <section style="--c: var(--gold)"><h2>Music</h2><div id="tracks"></div><div class="form" id="form"></div>
+      <div class="row"><button id="tense">Last stock</button><button id="pause">Pause</button><button id="duck">Duck</button><button id="silence">Silence</button></div></section>
+    <section style="--c: var(--teal)"><h2>Places</h2><div class="row" id="places"></div></section>
+    <section style="--c: var(--sky)"><h2>Mixer</h2><div id="mixer"></div></section>
+    <section style="--c: var(--coral)"><h2>In context</h2>
+      <p>Sounds lie when they are alone. This stages twenty seconds of a four-player fight on top of whatever is playing: countdown, brawl, a knock-out, and the last one.</p>
+      <button id="brawl" style="--c: var(--coral)"><b>Stage a fight</b></button></section>
+  </div>
+  <div id="board"></div>
+</main>
+<script type="module">
+if (new URLSearchParams(location.search).has('bare')) document.body.classList.add('bare');
+else await board();
+
+async function board() {
+  const { audio } = await import('../src/audio/index.js');
+  const { SFX_IDS, SETS, STRIKERS, ELEMENTS, SURFACES, TRACK_IDS, AMBIENCE_IDS, BUS_NAMES } = await import('../src/audio/ids.js');
+  const { TRACKS, scoreOf } = await import('../src/audio/music/index.js');
+  const $ = id => document.getElementById(id), make = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+  const tiles = new Map();
+
+  // ---- sounds
+  function sound(id, label = id) {
+    const canvas = make('canvas', { width: 240, height: 52 }), b = make('button', { className: 'sound', title: id }, make('span', { textContent: label }), canvas);
+    b.onclick = async () => {
+      audio.unlock();
+      if (!audio.ready) await new Promise(r => setTimeout(r, 350));
+      if (!audio.bank.get(id)) await audio.bank.prepare([id]);
+      audio.play(id);
+      b.classList.add('hit'); setTimeout(() => b.classList.remove('hit'), 140);
+    };
+    tiles.set(id, { canvas, drawn: false });
+    return b;
+  }
+  /** Seconds that fill a picture. The same for a whole group, so that lengths can be compared; longer sounds are squeezed in. */
+  const span = id => (id.startsWith('hit.') ? 0.7 : id.startsWith('swing.') ? 0.55 : /^(sig|bridge|gust|ko|go|respawn|charge)/.test(id) ? 1.7 : 0.5);
+  /** Waveform of the first variation, in the colour of its section. */
+  function draw(id, { canvas }) {
+    const data = audio.bank.get(id)[0].getChannelData(0), g = canvas.getContext('2d'), { width: w, height: h } = canvas, step = Math.max(data.length, span(id) * 44100) / w;
+    g.fillStyle = getComputedStyle(canvas).getPropertyValue('--c') || '#FFB938';
+    for (let x = 0; x * step < data.length; x += 3) {
+      let p = 0;
+      for (let i = Math.floor(x * step); i < (x + 3) * step && i < data.length; i++) p = Math.max(p, Math.abs(data[i]));
+      const y = Math.max(1, Math.sqrt(p) * h / 2); // square root, so that quiet tails can be seen
+      g.fillRect(x, h / 2 - y, 2, y * 2);
+    }
+  }
+  const group = (title, colour, ...kids) => { const s = make('section', {}, make('h2', { textContent: title }), ...kids); s.style.setProperty('--c', `var(--${colour})`); $('board').append(s); };
+  const grid = ids => make('div', { className: 'sounds' }, ...ids.map(id => sound(id)));
+  const table = (rows, columns, idOf) => make('table', {}, make('tbody', {}, ...rows.map(r => make('tr', {}, make('th', { textContent: r }), ...columns.map(([name, c]) => make('td', {}, sound(idOf(r, c), name)))))));
+
+  group('Hits', 'coral', make('p', { textContent: 'Left to right must grow: a knock, a crunch, a blow with sub, double crack and room. Top to bottom must never be confused.' }),
+    table(STRIKERS, [['level 1', 1], ['level 2', 2], ['level 3', 3]], (w, n) => `hit.${w}.${n}`));
+  group('Swings', 'sky', table(STRIKERS, [['light', ''], ['heavy', '.heavy']], (w, h) => `swing.${w}${h}`));
+  group('Signature elements', 'violet', grid(ELEMENTS.map(e => `sig.${e}`)));
+  group('Big moments', 'gold', grid(['count', 'go', 'charge.start', 'charge.full', 'ko', 'ko.final', 'respawn']));
+  group('Moving', 'teal', grid([...SURFACES.map(s => `step.${s}`), 'jump', 'jump.air', 'jump.wall', 'land.soft', 'land.hard', 'bounce', 'dash', 'skid', 'dodge', 'dodge.chase', 'cling', 'fastfall']));
+  group('Things', 'gold', grid(['throw', 'pickup', 'catch', 'drop', 'arrow.shoot', 'arrow.hit', 'bomb.stick', 'bomb.tick', 'bomb.boom', 'orb.bounce', 'mine.arm', 'mine.snap']));
+  group('Stages', 'teal', grid(['gust.warn', 'gust', 'bridge.crack', 'bridge.fall', 'bridge.build']));
+  group('Interface', 'sky', grid(SETS.ui));
+  const missing = SFX_IDS.filter(id => !tiles.has(id));
+  if (missing.length) console.error('Not on the board:', missing.join(' '));
+
+  // ---- music and places
+  const tracks = TRACK_IDS.map(id => {
+    const { title, key, bpm } = TRACKS[id], b = make('button', { className: 'track' }, make('b', { textContent: title }), make('span', { textContent: `${bpm} bpm` }), make('small', { textContent: `${id} · ${key}` }));
+    b.onclick = () => { audio.unlock(); audio.music(id); };
+    $('tracks').append(b);
+    return [id, b];
+  });
+  const places = AMBIENCE_IDS.map(id => { const b = make('button', { textContent: id }); b.onclick = () => { audio.unlock(); audio.ambience(audio.wish.stage === id ? null : id); }; $('places').append(b); return [id, b]; });
+  for (const name of BUS_NAMES) {
+    const out = make('output', { textContent: '100' }), range = make('input', { type: 'range', min: 0, max: 100, value: 100 });
+    range.oninput = () => { out.textContent = range.value; audio.setBus(name, range.value / 100); };
+    $('mixer').append(make('label', {}, name, range, out));
+  }
+  let tense = false;
+  $('tense').onclick = () => { tense = !tense; audio.intensity(tense); };
+  $('pause').onclick = () => (audio.paused ? audio.resume() : audio.pause());
+  $('duck').onclick = () => audio.duck(0.8, 900);
+  $('silence').onclick = () => { audio.music(null); audio.ambience(null); };
+
+  // ---- a staged fight
+  let fight = 0;
+  $('brawl').onclick = async () => {
+    audio.unlock();
+    await audio.preload(audio.wish.stage ?? undefined);
+    clearInterval(fight);
+    const any = l => l[Math.floor(Math.random() * l.length)], R = (a, b) => a + (b - a) * Math.random();
+    const m = { tick: 0, phase: 'play', config: { stocks: 3 }, fighters: [0, 1, 2, 3].map(i => ({ id: i, x: (i - 1.5) * 280, out: false, state: 'idle' })) }, send = ev => audio.handle(ev, m), t0 = performance.now(), END = 20 * 60;
+    send({ type: 'MATCH_START' });
+    fight = setInterval(() => {
+      for (; m.tick < Math.min(END, (performance.now() - t0) * 0.06); m.tick++) {
+        const t = m.tick;
+        if (t < 180 && t % 60 === 0) send({ type: 'COUNTDOWN', n: 3 - t / 60 });
+        if (t === 180) send({ type: 'COUNTDOWN', n: 0 });
+        if (t > 190 && t < END - 260) for (const f of m.fighters) {
+          const { id, x } = f, weapon = STRIKERS[(id * 2 + 1 + Math.floor(t / 400)) % 7];
+          f.x = Math.max(-700, Math.min(700, x + R(-9, 9)));
+          if (t % 11 === id * 2) send({ type: 'CUE', cue: 'footstep', surface: 'stone', speed: 8, x, id });
+          if (Math.random() < 0.022) send(any([{ type: 'JUMP', kind: any(['ground', 'air']), x, id }, { type: 'LAND', speed: R(5, 20), surface: 'stone', x, id }, { type: 'DODGE', kind: any(['dir', 'chase']), x, id }, { type: 'DASH', x, id }]));
+          if (Math.random() < 0.014) {
+            const slot = any(['nlight', 'slight', 'sair', 'dlight', 'ssig']), strength = any([0, 1, 1, 1, 2, 2, 3]);
+            send({ type: 'SWING', id, moveId: '', weapon, slot, x });
+            if (slot === 'ssig') send({ type: 'CUE', cue: 'sfx', name: `sig.${any(ELEMENTS)}`, id, x });
+            if (Math.random() < 0.65) { const hitTick = { type: 'HIT', attacker: id, victim: (id + 1) % 4, weapon, slot, source: 'move', strength, dmg: 6 + 6 * strength, hitstop: 5 + 3 * strength, x: x + 60 }; setTimeout(() => send(hitTick), 40); }
+          }
+        }
+        if (t === 620) { send({ type: 'KO', id: 1, x: 1200 }); send({ type: 'STOCK_LOST', id: 1, stocksLeft: 1 }); tense = true; }
+        if (t === 690) send({ type: 'RESPAWN', id: 1, x: 300 });
+        if (t === END - 250) { m.phase = 'finish'; send({ type: 'KO', id: 2, x: -1200, last: true }); send({ type: 'MATCH_END' }); }
+      }
+      if (m.tick >= END) { clearInterval(fight); tense = false; audio.intensity(false); }
+    }, 16);
+  };
+
+  // ---- what is going on
+  let analyser = null, level = 0, drawnForm = '';
+  const samples = new Float32Array(2048);
+  (function frame() {
+    const { state, voices, bytes } = audio.stats;
+    $('state').textContent = audio.paused ? 'paused' : state; $('voices').textContent = `${voices} / 28`; $('bytes').textContent = `${(bytes / 2 ** 20).toFixed(1)} MB`;
+    for (const [id, t] of tiles) if (!t.drawn && audio.bank.get(id)) { t.drawn = true; draw(id, t); break; } // one a frame
+    for (const [id, b] of tracks) b.classList.toggle('on', audio.wish.track === id);
+    for (const [id, b] of places) b.classList.toggle('on', audio.wish.stage === id);
+    $('tense').classList.toggle('on', tense); $('pause').classList.toggle('on', audio.paused);
+    const at = audio.band.position;
+    if (at?.id !== drawnForm) {
+      drawnForm = at?.id;
+      const score = at && scoreOf(at.id);
+      $('form').replaceChildren(...(score ? score.marks.map((k, i) => { const bars = (score.marks[i + 1]?.bar ?? score.bars.length) - k.bar, e = make('i', { textContent: k.name }); e.style.flex = bars; e.dataset.bar = k.bar; e.dataset.bars = bars; return e; }) : []));
+    }
+    if (at) for (const e of $('form').children) { const into = at.bar - e.dataset.bar, now = into >= 0 && into < e.dataset.bars; e.classList.toggle('now', now); if (now) e.style.setProperty('--at', `${100 * (into + 1) / e.dataset.bars}%`); }
+    if (audio.out && !analyser) { analyser = audio.ctx.createAnalyser(); analyser.fftSize = 2048; audio.out.connect(analyser); }
+    if (analyser) { analyser.getFloatTimeDomainData(samples); level = Math.max(samples.reduce((p, v) => Math.max(p, Math.abs(v)), 0), level * 0.93); $('meter').firstChild.style.width = `${Math.max(0, 100 + 100 / 48 * 20 * Math.log10(level + 1e-6))}%`; }
+    requestAnimationFrame(frame);
+  })();
+  audio.bank.prepare(SFX_IDS, { calm: true });
+  window.soundBoard = { audio, tiles };
+}
+</script>
+</body>
+</html>
