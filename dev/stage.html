@@ -1,0 +1,187 @@
+<!doctype html>
+<!--
+  Stage inspector.
+    stage=foundry            sunspire | observatory | foundry | lantern
+    x, y, zoom               camera (kept inside the limits of the stage)
+    t=300                    ticks the stage has been running
+    event=90                 run on to 90 ticks after the next stage event began (gust, bridge)
+    ko=20                    pretend somebody was knocked out 20 ticks ago
+    outlines=1               collision edges, blast zones, camera limits
+    figures=1                129 wu fighter silhouettes for scale and contrast
+    quality=low              the low-quality version
+    views=x,y,zoom[,t];...   several views on one sheet, cols=2
+    frames=4&every=60        the same view in motion
+    gray=1                   values only, to check the contrast rules
+    thumbs=1                 the four miniatures
+    play=1                   live. Arrow keys pan, + and - zoom, G starts the stage event, K fakes a KO
+    bench=120                cost of one stage in window.bench: js = median ms of script, frame = ms between refreshes, saturated = ms per stage when the
+                             browser draws as many as it can (script and GPU, whichever is slower)
+  window.ready turns true when everything is drawn.
+-->
+<html lang="en">
+<meta charset="utf-8">
+<title>Clashborne stage inspector</title>
+<style>html,body{margin:0;height:100%;background:#1A1333;overflow:hidden}canvas{display:block;width:100vw;height:100vh}</style>
+<canvas id="c"></canvas>
+<script type="module">
+import { getStage, STAGE_IDS } from '../src/data/stages/index.js';
+import { Camera, VIEW_H, VIEW_W } from '../src/render/camera.js';
+import { createStageView, drawStageThumb } from '../src/render/stages/index.js';
+
+const q = new URLSearchParams(location.search), num = (k, d) => (q.has(k) ? Number(q.get(k)) : d);
+const id = q.get('stage') ?? 'sunspire', canvas = document.getElementById('c'), ctx = canvas.getContext('2d', { alpha: false });
+canvas.width = innerWidth * devicePixelRatio; canvas.height = innerHeight * devicePixelRatio;
+canvas.addEventListener('contextlost', () => console.error(`The GPU dropped the canvas after ${Math.round(performance.now())} ms`));
+
+if (q.has('thumbs')) thumbs(); else inspect();
+
+function thumbs() {
+  const w = canvas.width / 2 - 12, h = canvas.height / 2 - 12, t0 = performance.now();
+  const all = tick => STAGE_IDS.forEach((s, i) => { ctx.save(); ctx.translate(8 + (i % 2) * (w + 8), 8 + (i >> 1) * (h + 8)); drawStageThumb(ctx, s, w, h, tick); ctx.restore(); });
+  all(1);
+  window.paintMs = Math.round(performance.now() - t0);
+  for (let i = 2; i <= num('t', 200); i++) all(i);
+  presented();
+}
+
+/** Other programs may keep the GPU busy. Only report `ready` once the picture has really been rastered and shown. */
+async function presented() {
+  const probe = document.createElement('canvas'); probe.width = probe.height = 1;
+  const g = probe.getContext('2d', { willReadFrequently: true });
+  g.drawImage(canvas, 0, 0, 1, 1); g.getImageData(0, 0, 1, 1);
+  // A busy compositor can skip the one frame in which the canvas changed. Touching a pixel keeps it presenting.
+  for (let i = 0; i < 14; i++) { ctx.drawImage(canvas, 0, 0, 1, 1, 0, 0, 1, 1); await new Promise(requestAnimationFrame); }
+  window.ready = true;
+}
+
+function inspect() {
+  const data = getStage(id), cam = new Camera(data), t0 = performance.now(), view = createStageView(id, { quality: q.get('quality') ?? 'high' });
+  window.paintMs = Math.round(performance.now() - t0);
+  window.mb = +(view.bytes / 1048576).toFixed(1);
+  window.view = view;
+  const run = n => { for (let i = 0; i < n; i++) view.update(null); };
+  run(num('t', 60));
+  if (q.has('event')) skipToEvent(num('event', 0));
+  if (q.has('ko')) view.koAt = view.tick - num('ko', 0);
+
+  function skipToEvent(after) {
+    const v = view.own.vars, key = Object.keys(v).find(k => k.endsWith('At'));
+    if (!key) return;
+    while (view.tick < v[key] + after) { view.update(null); if (view.tick === v[key] && after === 0) break; }
+  }
+
+  function draw(x, y, zoom, alpha = 1) {
+    cam.set(x, y, zoom);
+    const c = cam.view(alpha);
+    view.drawBack(ctx, c, alpha);
+    ctx.save();
+    cam.apply(ctx, alpha);
+    view.drawStage(ctx, c, alpha);
+    if (q.has('figures')) figures();
+    if (q.has('outlines')) outlines();
+    ctx.restore();
+    view.drawFront(ctx, c, alpha);
+  }
+
+  function cell(i, cols, rows, x, y, zoom) {
+    const w = canvas.width / cols, h = canvas.height / rows, s = Math.min(w / VIEW_W, h / VIEW_H);
+    ctx.save();
+    ctx.translate((i % cols) * w, Math.floor(i / cols) * h);
+    ctx.beginPath(); ctx.rect(0, 0, VIEW_W * s, VIEW_H * s); ctx.clip();
+    ctx.scale(s, s);
+    draw(x, y, zoom);
+    ctx.restore();
+  }
+
+  function outlines() {
+    const k = cam.view(1).zoom;
+    ctx.lineWidth = 1.5 / k;
+    ctx.strokeStyle = '#00E5FF';
+    for (let i = 0; i < data.platforms.length; i++) {
+      const p = view.platform(i), h = data.platforms[i].solid ? data.platforms[i].h : 0;
+      if (!p.active) continue;
+      ctx.beginPath();
+      if (h) ctx.rect(p.x0, p.y, p.x1 - p.x0, h); else { ctx.moveTo(p.x0, p.y); ctx.lineTo(p.x1, p.y); }
+      ctx.stroke();
+    }
+    for (const [b, color] of [[data.blast, '#FF3355'], [data.camera, '#FFFFFF']]) { ctx.strokeStyle = color; ctx.strokeRect(b.l, b.t, b.r - b.l, b.b - b.t); }
+  }
+
+  /** Flat figures in typical fighter colours: ink outline, saturated mid tones, cream highlights. */
+  function figures() {
+    const spots = data.spawns.map(s => [s.x, s.y, s.face]);
+    data.platforms.forEach((p, i) => { if (!p.solid) { const at = view.platform(i); if (at.active) spots.push([(at.x0 + at.x1) / 2, at.y, 1]); } });
+    spots.push([data.platforms[0].x0 - 120, 60, 1]);
+    const colors = ['#FF5A4E', '#3F8FE8', '#E8B04A', '#2E7D5B', '#8B5BD6', '#E9DCC3', '#39406B'];
+    spots.forEach(([x, y, face], i) => {
+      ctx.save();
+      ctx.translate(x, y); ctx.scale(face, 1);
+      const body = new Path2D('M-9 0L-24 0L-20 -8L-16 -34L-19 -58L-14 -92L-24 -70L-34 -50L-40 -56L-30 -78L-18 -97L-5 -99L-4 -104A17 17 0 1 1 10 -103L10 -98L20 -94L30 -72L44 -62L40 -54L26 -62L16 -80L16 -58L22 -32L20 -8L30 0L10 0L6 -28L0 -48L-5 -30Z');
+      ctx.lineJoin = 'round'; ctx.lineWidth = 6; ctx.strokeStyle = '#1A1333'; ctx.stroke(body);
+      ctx.fillStyle = colors[i % colors.length]; ctx.fill(body);
+      ctx.save(); ctx.clip(body); ctx.fillStyle = 'rgba(26,19,51,.35)'; ctx.fillRect(6, -130, 60, 140); ctx.fillStyle = 'rgba(255,244,220,.75)'; ctx.fillRect(-12, -126, 5, 20); ctx.restore();
+      ctx.restore();
+    });
+  }
+
+  const X = num('x', 0), Y = num('y', -120), Z = num('zoom', 0.8);
+  if (q.has('bench')) bench(num('bench', 200));
+  else if (q.has('play')) play();
+  else if (q.has('views')) {
+    const list = q.get('views').split(';').map(s => s.split(',').map(Number)), cols = num('cols', 2), rows = Math.ceil(list.length / cols);
+    list.forEach(([x, y, z, t], i) => { if (t) run(Math.max(0, t - view.tick)); cell(i, cols, rows, x, y, z); });
+  } else if (q.has('frames')) {
+    const n = num('frames', 4), cols = num('cols', 2);
+    for (let i = 0; i < n; i++) { if (i) run(num('every', 60)); cell(i, cols, Math.ceil(n / cols), X, Y, Z); }
+  } else cell(0, 1, 1, X, Y, Z);
+
+  if (q.has('gray')) { ctx.globalCompositeOperation = 'saturation'; ctx.fillStyle = '#808080'; ctx.fillRect(0, 0, canvas.width, canvas.height); ctx.globalCompositeOperation = 'source-over'; }
+  if (!q.has('bench')) presented();
+
+  /**
+   * What the stage costs. JS time says nothing about the GPU, so the stage is also drawn several times per frame until the browser misses refreshes;
+   * the frame time from requestAnimationFrame deltas divided by the number of copies is the true price of one stage.
+   */
+  async function bench(n) {
+    const s = Math.min(canvas.width / VIEW_W, canvas.height / VIEW_H), raf = () => new Promise(requestAnimationFrame), median = l => l.sort((p, r) => p - r)[l.length >> 1];
+    let i = 0;
+    const frame = () => { ctx.save(); ctx.scale(s, s); draw(X + Math.sin(i * 0.05) * 200, Y, Z + Math.sin(i * 0.03) * 0.1); ctx.restore(); };
+    const run = async (copies, frames) => {
+      const js = [], gaps = [];
+      let last = await raf();
+      for (let k = 0; k < frames; k++) { i++; view.update(null); const a = performance.now(); for (let c = 0; c < copies; c++) frame(); js.push((performance.now() - a) / copies); const now = await raf(); if (k > 6) gaps.push(now - last); last = now; }
+      return { js: median(js), mean: gaps.reduce((p, r) => p + r, 0) / gaps.length };
+    };
+    await run(1, 30);
+    const one = await run(1, n);
+    let copies = 4, r = await run(copies, 30);
+    while (r.mean < 42 && copies < 400) { copies = Math.ceil(copies * 1.7); r = await run(copies, 30); }
+    window.bench = { js: +one.js.toFixed(2), frame: +one.mean.toFixed(1), saturated: +(r.mean / copies).toFixed(2), copies, paintMs, mb, size: `${canvas.width}x${canvas.height}` };
+    window.ready = true;
+  }
+
+  function play() {
+    const keys = new Set(); let x = X, y = Y, z = Z, last = 0, acc = 0;
+    addEventListener('keydown', e => {
+      keys.add(e.code);
+      if (e.code === 'KeyG') { const v = view.own.vars, key = Object.keys(v).find(k => k.endsWith('At')); if (key && view.tick < v[key]) v[key] = view.tick + 1; }
+      if (e.code === 'KeyK') view.koAt = view.tick;
+    });
+    addEventListener('keyup', e => keys.delete(e.code));
+    const loop = now => {
+      acc = Math.min(5, acc + (now - last) * 0.06); last = now;
+      while (acc >= 1) {
+        acc--; view.update(null);
+        const v = 12 / z, on = k => (keys.has(k) ? 1 : 0);
+        x += (on('ArrowRight') - on('ArrowLeft')) * v; y += (on('ArrowDown') - on('ArrowUp')) * v;
+        z = Math.min(1.12, Math.max(0.52, z * (1 + 0.015 * (on('Equal') + on('NumpadAdd') - on('Minus') - on('NumpadSubtract')))));
+      }
+      const s = Math.min(canvas.width / VIEW_W, canvas.height / VIEW_H);
+      ctx.save(); ctx.scale(s, s); draw(x, y, z, acc); ctx.restore();
+      requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+  }
+}
+</script>
+</html>
