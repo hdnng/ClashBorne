@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- Contact sheets of animation clips. Use tools/sheet.mjs; the query parameters are its options. -->
+<meta charset="utf-8">
+<title>Animation sheet</title>
+<style>html,body{margin:0;background:#8d90a6}canvas{display:block}</style>
+<canvas id="c"></canvas>
+<script type="module">
+import { drawSheet } from './sheet.js';
+try {
+  await drawSheet(document.getElementById('c'), Object.fromEntries(new URLSearchParams(location.search)));
+} finally { window.ready = true; }
+</script>
