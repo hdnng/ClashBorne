@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Match bench</title>
+<!--
+  One real match without menus, for tests, screenshots and recordings.
+    ?stage=sunspire &chars=sorrel,veyra &weapons=blade,hammer &colors=0,1 &levels=3,3 &seed=7 &mode=ffa &stocks=3 &low &hitboxes &hud=0
+    &run             play in real time (default: the clock stands still until __clash.step(n))
+  window.__clash: { session, step(n), until(expression, maxTicks), draw() }
+-->
+<style>html, body { margin: 0; background: #1A1333; overflow: hidden } canvas { position: absolute; left: 0; top: 0; width: 100vw; height: 100vh }</style>
+<canvas id="world"></canvas><canvas id="ui"></canvas>
+<script type="module">
+  import { MatchSession } from '../src/game/session.js';
+  import { connect } from '../src/ui/links.js';
+  import { CHARACTER_IDS } from '../src/data/characters.js';
+
+  const q = new URLSearchParams(location.search), list = (k, d) => (q.get(k) ?? d).split(',');
+  const chars = list('chars', 'sorrel,veyra'), weapons = list('weapons', ''), colors = list('colors', ''), levels = list('levels', '3'), mode = q.get('mode') ?? (chars.length > 2 ? 'ffa' : '1v1');
+  const config = {
+    seed: Number(q.get('seed') ?? 7), stageId: q.get('stage') ?? 'sunspire', mode, stocks: Number(q.get('stocks') ?? 3), countdown: q.has('countdown'),
+    slots: chars.map((c, i) => ({
+      charId: CHARACTER_IDS.includes(c) ? c : CHARACTER_IDS[i], color: Number(colors[i] || (chars.indexOf(c) < i ? 1 : 0)), team: mode === '2v2' ? i % 2 : i,
+      control: 'bot', level: Number(levels[i] ?? levels[0]), ...(weapons[i] ? { weapon: weapons[i] } : {}),
+    })),
+  };
+  const settings = { shake: 1, reduceFlash: false, showHitboxes: q.has('hitboxes'), damageNumbers: true, quality: q.has('low') ? 'low' : 'high' };
+  await connect(); // faces and icons for the HUD
+  const session = await MatchSession.create({ config, settings, input: { sample: () => 0 } });
+
+  const world = document.getElementById('world'), ui = document.getElementById('ui'), ctx = world.getContext('2d', { alpha: false }), g = ui.getContext('2d');
+  const k = innerWidth / 1280;
+  for (const c of [world, ui]) { c.width = innerWidth; c.height = innerHeight; }
+  let epoch = 0;
+  const draw = (alpha = 1) => {
+    ctx.setTransform(k, 0, 0, k, 0, 0); session.drawWorld(ctx, alpha);
+    if (q.get('hud') === '0') return;
+    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, ui.width, ui.height); g.setTransform(k, 0, 0, k, 0, 0); g.epoch = ++epoch;
+    session.drawUi(g, alpha);
+  };
+  const step = (n = 1) => { for (let i = 0; i < n; i++) session.tick(); draw(); };
+  /** Tick until `test(session.match, session)` is true. Returns the tick, or -1. */
+  const until = (test, max = 20000) => { for (let i = 0; i < max; i++) { session.tick(); if (test(session.match, session)) { draw(); return session.match.tick; } } draw(); return -1; };
+  window.__clash = { session, step, until, draw };
+  if (q.has('run')) {
+    let last = performance.now(), acc = 0;
+    const frame = now => { acc = Math.min(acc + (now - last) * 0.06, 5); last = now; while (acc >= 1) { session.tick(); acc--; } draw(acc); requestAnimationFrame(frame); };
+    requestAnimationFrame(frame);
+  } else draw();
+  window.ready = true;
+</script>
+</html>
