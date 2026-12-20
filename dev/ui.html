@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Clashborne UI workbench</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #1A1333; }
+  canvas { position: absolute; left: 0; top: 0; }
+  #ui { pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="world"></canvas>
+<canvas id="ui"></canvas>
+<!--
+  Workbench for the interface. Views:
+    dev/ui.html?view=kit                        every widget, glyph and slab on one page
+    dev/ui.html?view=hud&n=4                    the HUD on a real Match with random inputs. n = 2..4
+        &mode=2v2 | ffa | training   &stage=foundry   &stocks=5   &time=40 (seconds)   &seed=3   &art=0 (no stage art)
+        &humans=2 (the first n slots are people)      &countdown=0
+  Add &manual and drive it with window.__clash.step(n). window.hud, window.match and window.poke(ev) are there for tests.
+-->
+<script type="module">
+import { App } from '../src/ui/app.js';
+import { settings } from '../src/ui/settings.js';
+import { overrideFonts } from '../src/ui/theme.js';
+import { input } from '../src/input/index.js';
+import { audio } from '../src/audio/index.js';
+import { connect, drawIcon } from '../src/ui/links.js';
+import * as kit from '../src/ui/kit.js';
+import { Hud } from '../src/ui/hud.js';
+import { PauseScreen } from '../src/ui/screens/pause.js';
+import { SettingsScreen } from '../src/ui/screens/settings.js';
+import { ControlsScreen } from '../src/ui/screens/controls.js';
+import { DialogScreen } from '../src/ui/screens/dialog.js';
+import { Match } from '../src/sim/match.js';
+import { EV } from '../src/sim/events.js';
+import { Rng } from '../src/sim/rng.js';
+import { ST } from '../src/sim/constants.js';
+import { Camera } from '../src/render/camera.js';
+
+const q = new URLSearchParams(location.search), num = (k, d) => Number(q.get(k) ?? d);
+if (q.has('fonts')) overrideFonts(q.get('fonts'));
+const { C, F, Screen, Button, Slider, Toggle, Choice, Tabs, List, slab, text, heading, lettering, glyph, crest, boltLine, PLAYER_COLORS } = kit;
+
+/** Everything in the kit, in all states. */
+class KitScreen extends Screen {
+  constructor(app) { super(app); this.sky = 'settings'; }
+  enter() {
+    this.add(new Tabs({ x: 112, y: 118, w: 540, items: ['Buttons', 'Second', 'Third'] }));
+    const mk = (T, i, o) => this.add(new T({ x: 104 - i * 12, y: 174 + i * 56, w: 540, h: 46, ...o }));
+    mk(Button, 0, { label: 'Button', note: 'with a note' });
+    mk(Button, 1, { label: 'Custom lettering', big: true });
+    mk(Slider, 2, { label: 'Slider', value: 0.65 });
+    mk(Toggle, 3, { label: 'Toggle', value: true });
+    mk(Choice, 4, { label: 'Choice', value: 'b', options: [['a', 'First'], ['b', 'Second'], ['c', 'A very long option that must shrink']] });
+    mk(Button, 5, { label: 'Disabled', enabled: false });
+    mk(Button, 6, { label: 'A label that is far too long for its slab and therefore has to become smaller' });
+    const frozen = new Button({ x: 104 - 84, y: 566, w: 270, h: 46, label: 'Pressed' });
+    frozen.screen = { current: frozen, app: this.app }; frozen.focus.snap(1); frozen.press = 6; frozen.update = () => false;
+    this.widgets.push(frozen);
+    this.add(new List({ x: 690, y: 150, w: 250, h: 216, items: Array.from({ length: 14 }, (_, i) => ({ label: `Entry ${i + 1}`, note: i % 3 ? '' : 'note', color: PLAYER_COLORS[i % 4] })), index: 3 }));
+  }
+  drawUi(g, alpha) {
+    heading(g, 'Workbench', 130, 82, { t: this.t + alpha, size: 48 });
+    this.drawWidgets(g, alpha);
+    const x0 = 980;
+    slab(g, x0, 60, 270, 60, { fill: C.gold, print: 0.6, lit: true, shadow: 8, bolt: 12 });
+    slab(g, x0, 140, 270, 50, { fill: C.night, edge: C.ink, edgeW: 4, lit: true });
+    text(g, 'Slab with ink edge', x0 + 135, 166, { align: 'center', baseline: 'middle' });
+    boltLine(g, x0, 210, 250);
+    let x = x0;
+    for (const c of ['KeyJ', 'Space', 'Numpad1', 'ArrowUp']) x += glyph(g, c, x, 262, { h: 32 }) + 8;
+    x = x0;
+    for (const c of ['B0', 'B1', 'B2', 'B3', 'B7', 'B12', 'A0+']) x += glyph(g, c, x, 306, { h: 32 }) + 5;
+    x = x0;
+    for (const c of ['B0', 'B1', 'B2', 'B3', 'B5', 'B7', 'B9']) x += glyph(g, c, x, 350, { h: 32, style: 'ps' }) + 5;
+    ['brannoc', 'sorrel', 'maelis', 'veyra', 'tavi', 'oriane'].forEach((id, i) => crest(g, id, 720 + (i % 6) * 92, 430, 84));
+    ['unarmed', 'blade', 'hammer', 'lance', 'fists', 'bow', 'scythe', 'bomb', 'orb', 'mine'].forEach((w, i) => drawIcon(g, w, 704 + i * 55, 512, 42, C.paper));
+    lettering(g, '0123456789%!?', 690, 600, { size: 38, outline: 5, drop: C.coral, depth: 6 });
+    text(g, 'Display label 25', 690, 640, { size: 25 });
+    kit.paragraph(g, 'Body text breaks by itself, is measured once, and never leaves the width it was given.', 860, 628, 360, { size: 17 });
+    this.drawHints(g);
+  }
+}
+
+/** The HUD over a real simulation. Fighters press random buttons. */
+class HudScreen extends Screen {
+  constructor(app) { super(app); this.partialUi = true; this.hints = []; }
+
+  async load() {
+    const n = num('n', 4), ids = ['sorrel', 'brannoc', 'tavi', 'oriane', 'maelis', 'veyra'], mode = q.get('mode') ?? (n === 2 ? '1v1' : 'ffa'), seed = num('seed', 1);
+    this.match = window.match = new Match({
+      seed, mode, stageId: q.get('stage') ?? 'sunspire', stocks: num('stocks', mode === 'training' ? 0 : 3), timeLimit: mode === 'training' ? 0 : num('time', 360) * 60, countdown: num('countdown', 1) === 1,
+      slots: Array.from({ length: n }, (_, i) => ({ charId: ids[(i + seed - 1) % 6], color: i, team: mode === '2v2' ? i % 2 : i, control: i < num('humans', 1) ? 'human' : 'bot' })),
+    });
+    this.camera = new Camera(this.match.stage.data, settings);
+    this.rng = new Rng(seed);
+    this.bits = this.match.fighters.map(() => 0);
+    if (num('art', 1)) {
+      const { createStageView } = await import('../src/render/stages/index.js');
+      this.stage = createStageView(this.match.config.stageId, { quality: 'high' });
+    }
+  }
+
+  enter() {
+    this.app.mode('match');
+    this.hud = window.hud = new Hud(this.match.config);
+    this.camera.snap(this.match);
+    this.cost = { update: 0, draw: 0, worst: 0, n: 0 };
+    window.poke = ev => this.hud.handle(ev, this.match);
+    window.hudCost = () => ({ update: this.cost.update / this.cost.n, draw: this.cost.draw / this.cost.n, worst: this.cost.worst });
+  }
+
+  leave() { this.app.mode('menu'); this.stage?.dispose(); }
+  action(a) { if (a.type === 'pause') this.app.open('pause', { device: a.device, onRestart: () => this.app.go('hud'), onQuit: () => this.app.go('kit') }, { wipe: false }); }
+
+  update() {
+    this.t++;
+    const m = this.match;
+    if (!window.still) {
+      this.bits = this.bits.map((b, i) => (m.tick % (6 + i) === 0 ? this.rng.int(2048) & this.rng.int(2048) : b));
+      m.step(this.bits);
+      for (const ev of m.events) this.hud.handle(ev, m);
+    }
+    this.stage?.update(m);
+    this.camera.update(m);
+    const t0 = performance.now();
+    this.hud.update(m);
+    this.cost.update += performance.now() - t0;
+  }
+
+  drawWorld(ctx, alpha) {
+    const m = this.match, cam = this.camera.view(alpha);
+    if (this.stage) this.stage.drawBack(ctx, cam, alpha); else { ctx.fillStyle = '#6A4FA8'; ctx.fillRect(0, 0, 1280, 720); }
+    ctx.save();
+    this.camera.apply(ctx, alpha);
+    if (this.stage) this.stage.drawStage(ctx, cam, alpha);
+    else for (const p of m.stage.platforms) if (p.active) { ctx.fillStyle = '#2A1F52'; ctx.fillRect(p.x0, p.y, p.x1 - p.x0, p.h); }
+    for (const f of m.fighters) {
+      if (f.out || f.state === ST.KO) continue;
+      ctx.save(); ctx.translate(f.px + (f.x - f.px) * alpha, f.py + (f.y - f.py) * alpha - 62); crest(ctx, f.charId, 0, 0, 118); ctx.restore();
+    }
+    ctx.restore();
+    this.stage?.drawFront(ctx, cam, alpha);
+  }
+
+  drawUi(g, alpha) {
+    const t0 = performance.now();
+    this.hud.draw(g, this.match, { camera: this.camera, alpha });
+    const ms = performance.now() - t0;
+    this.cost.draw += ms; this.cost.n++; this.cost.worst = Math.max(this.cost.worst, ms);
+  }
+}
+
+input.attach(window);
+const app = new App({ world: document.getElementById('world'), ui: document.getElementById('ui'), input, settings, audio });
+app.register({ kit: KitScreen, hud: HudScreen, pause: PauseScreen, settings: SettingsScreen, controls: ControlsScreen, dialog: DialogScreen });
+window.__clash = { app, EV, step(n = 1) { app.loop.setManual(true); app.loop.step(n); }, play() { app.loop.setManual(false); } };
+if (q.has('manual')) app.loop.setManual(true);
+await connect();
+app.start();
+app.go(q.get('view') ?? 'kit', {}, { wipe: false });
+while (!app.top) await new Promise(r => setTimeout(r, 20)); // the HUD view loads its stage first
+if (q.has('manual')) app.loop.step(1);
+window.ready = true;
+</script>
+</body>
+</html>
