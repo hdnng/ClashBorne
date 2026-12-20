@@ -1,0 +1,15 @@
+{
+  "name": "clashborne",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A 2D platform fighter for the browser. No build step, no dependencies.",
+  "type": "module",
+  "scripts": {
+    "start": "node tools/serve.mjs",
+    "test": "node --test \"test/**/*.test.mjs\"",
+    "bake": "node tools/bake-hitboxes.mjs",
+    "sim": "node tools/sim.mjs",
+    "audit": "node tools/anim-audit.mjs"
+  },
+  "engines": { "node": ">=22" }
+}
